@@ -1,6 +1,6 @@
 [package]
 name = "tensmath-metal"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "tensmath on Apple GPUs (Metal): model weights read in their file's format from memory the CPU and GPU share, matrix products and the operations on rows, each the bits of tensmath's CPU definition."
@@ -16,7 +16,7 @@ categories = ["mathematics", "science", "algorithms"]
 
 [dependencies]
 # The definitions these kernels give the bits of, and the formats' descriptions.
-tensmath = { version = "0.1.4" }
+tensmath = { version = "0.2.0" }
 # The error type's derive.
 thiserror = "2"
 

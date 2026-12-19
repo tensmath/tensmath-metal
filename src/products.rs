@@ -170,6 +170,8 @@ fn fast_plan(gpu: &Gpu, w: &GpuWeights, rows: usize, n: usize) -> Result<(&'stat
         DTypeId::GgmlQ8_0 => ("fast_one_q8_0", "fast_two_q8_0", "fast_many_q8_0"),
         DTypeId::GgmlQ4_0 => ("fast_one_q4_0", "fast_two_q4_0", "fast_many_q4_0"),
         DTypeId::GgmlQ5_0 => ("fast_one_q5_0", "fast_two_q5_0", "fast_many_q5_0"),
+        DTypeId::GgmlQ4_1 => ("fast_one_q4_1", "fast_two_q4_1", "fast_many_q4_1"),
+        DTypeId::GgmlQ5_1 => ("fast_one_q5_1", "fast_two_q5_1", "fast_many_q5_1"),
         DTypeId::GgmlQ2K => ("fast_one_q2_k", "fast_two_q2_k", "fast_many_q2_k"),
         DTypeId::GgmlQ3K => ("fast_one_q3_k", "fast_two_q3_k", "fast_many_q3_k"),
         DTypeId::GgmlIq4Xs => ("fast_one_iq4_xs", "fast_two_iq4_xs", "fast_many_iq4_xs"),
@@ -197,6 +199,8 @@ fn fast_plan(gpu: &Gpu, w: &GpuWeights, rows: usize, n: usize) -> Result<(&'stat
         DTypeId::GgmlQ8_0 => Some("fast_rows_q8_0"),
         DTypeId::GgmlQ4_0 => Some("fast_rows_q4_0"),
         DTypeId::GgmlQ5_0 => Some("fast_rows_q5_0"),
+        DTypeId::GgmlQ4_1 => Some("fast_rows_q4_1"),
+        DTypeId::GgmlQ5_1 => Some("fast_rows_q5_1"),
         DTypeId::GgmlIq4Nl => Some("fast_rows_iq4_nl"),
         DTypeId::GgmlMxfp4 => Some("fast_rows_mxfp4"),
         _ => None,
@@ -221,6 +225,8 @@ fn has_fast_kernels(dtype: DTypeId) -> bool {
             | DTypeId::GgmlQ8_0
             | DTypeId::GgmlQ4_0
             | DTypeId::GgmlQ5_0
+            | DTypeId::GgmlQ4_1
+            | DTypeId::GgmlQ5_1
             | DTypeId::GgmlQ2K
             | DTypeId::GgmlQ3K
             | DTypeId::GgmlIq4Xs
@@ -288,9 +294,12 @@ impl GpuWeights {
     /// What the fast mode's exact products with these weights read in place of the activations ([`Rewrite`]), as
     /// tensmath's fast mode does (`linear::fast_cpu`): rounded to bfloat16 for BF16, packed and dequantised for the
     /// formats it multiplies so; None where it reads them as they are (F32, F16) or uses integer products.
+    ///
+    /// Q8_1's dequantised form is Q8_0's (its block sums are not values).
     pub fn fast_rewrite(&self) -> Option<Rewrite> {
         match tensmath::linear::fast_cpu(self.dtype, self.row_bytes, self.cols) {
             FastCpu::Bf16 => Some(Rewrite::Bf16),
+            FastCpu::Dequantised(Packing::Q8_1) => Some(Rewrite::Dequantised(Packing::Q8_0)),
             FastCpu::Dequantised(p) => Some(Rewrite::Dequantised(p)),
             FastCpu::Integer(_) | FastCpu::Exact => None,
         }
@@ -323,9 +332,11 @@ impl Gpu {
         }
         let xo = floats_at(x, x_at, n * cols)?;
         let blocks = n * cols / block;
+        // The sums' bytes: Q8_K's 24 shorts a block, Q8_0's one, Q8_1's float.
         let sums = match packing {
             Packing::Q8K => 2 * 24 * blocks,
             Packing::Q8_0 => 2 * blocks,
+            Packing::Q8_1 => 4 * blocks,
         };
         let pool = &self.scratch;
         let packed = Packed {
@@ -341,10 +352,11 @@ impl Gpu {
         let (kernel, groups, threads) = match packing {
             Packing::Q8K => ("pack_q8k", blocks.div_ceil(8), 256),
             Packing::Q8_0 => ("pack_q8_0", blocks.div_ceil(BLOCK), BLOCK),
+            Packing::Q8_1 => ("pack_q8_1", blocks.div_ceil(BLOCK), BLOCK),
         };
-        // SAFETY: pack_q8k and pack_q8_0(x, values, scales, sums, PackShape), a SIMD group a block of 256 or a thread a
-        // block of 32: they read the n * cols values of x from the offset (checked) and write `blocks` blocks of
-        // values, scales and sums (the buffers above hold them); threads past the last block write nothing.
+        // SAFETY: pack_q8k, pack_q8_0 and pack_q8_1(x, values, scales, sums, PackShape), a SIMD group a block of 256 or
+        // a thread a block of 32: they read the n * cols values of x from the offset (checked) and write `blocks`
+        // blocks of values, scales and sums (the buffers above hold them); threads past the last block write nothing.
         unsafe { self.queue(kernel, [groups, 1, 1], [threads, 1, 1], &buffers, &bytes) }?;
         Ok(packed)
     }
@@ -1004,8 +1016,8 @@ fn moe_kernels(dtype: DTypeId) -> Option<MoeKernels> {
             ("one_moe_iq4_nl", "products_moe_iq4_nl", Some(("fast_one_moe_iq4_nl", "fast_moe_iq4_nl")))
         }
         DTypeId::GgmlMxfp4 => ("one_moe_mxfp4", "products_moe_mxfp4", Some(("fast_one_moe_mxfp4", "fast_moe_mxfp4"))),
-        DTypeId::GgmlQ4_1 => ("one_moe_q4_1", "products_moe_q4_1", None),
-        DTypeId::GgmlQ5_1 => ("one_moe_q5_1", "products_moe_q5_1", None),
+        DTypeId::GgmlQ4_1 => ("one_moe_q4_1", "products_moe_q4_1", Some(("fast_one_moe_q4_1", "fast_moe_q4_1"))),
+        DTypeId::GgmlQ5_1 => ("one_moe_q5_1", "products_moe_q5_1", Some(("fast_one_moe_q5_1", "fast_moe_q5_1"))),
         DTypeId::GgmlIq2Xxs => {
             ("one_moe_iq2_xxs", "products_moe_iq2_xxs", Some(("fast_one_moe_iq2_xxs", "fast_moe_iq2_xxs")))
         }
@@ -1251,7 +1263,12 @@ impl Gpu {
         ids.check_range(4 * ids_at, 4 * slots)?;
         dst.check_range(4 * dst_at, 4 * slots * rows)?;
         let mut bytes = moe_shape(weights, expert_rows, row_offset, rows, 0, scales.is_some(), affine)?;
-        let spb = if packed.packing == Packing::Q8K { 24 } else { 1 };
+        // Shorts of sums a block: Q8_K's 24, Q8_0's one, Q8_1's float (two).
+        let spb = match packed.packing {
+            Packing::Q8K => 24,
+            Packing::Q8_0 => 1,
+            Packing::Q8_1 => 2,
+        };
         bytes.extend(crate::shape_bytes(&[usize::from(per_slot), packed.packing.block(), spb])?);
         let per_group = SIMDS_PER_GROUP.min(self.device.max_threads(fast.0)? / 32).max(1);
         // The 32-value formats' one-token kernels take a row a lane.
@@ -1332,7 +1349,12 @@ impl Gpu {
         }
         table.check_range(4 * runs_at, 12 * runs.len())?;
         let mut bytes = moe_shape(weights, expert_rows, row_offset, rows, ld, scales.is_some(), affine)?;
-        let spb = if packed.packing == Packing::Q8K { 24 } else { 1 };
+        // Shorts of sums a block: Q8_K's 24, Q8_0's one, Q8_1's float (two).
+        let spb = match packed.packing {
+            Packing::Q8K => 24,
+            Packing::Q8_0 => 1,
+            Packing::Q8_1 => 2,
+        };
         bytes.extend(crate::shape_bytes(&[0, packed.packing.block(), spb])?);
         // A prompt's experts of a format with tensor kernels: the matrix units, all experts in one launch, where the GPU has them.
         let tensor_kernel = match weights.dtype {

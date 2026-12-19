@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Q4_1 and Q5_1 in the fast mode, as tensmath 0.2.0 defines them: their
+  activations packed as Q8_1 (`pack_q8_1`: Q8_0's values and scales, and each block's f16 sum, kept as a float where
+  Q8_0 keeps its 16-bit sum), and integer products for one, two and more tokens, one token a lane a row, and a
+  mixture's experts (`fast_*_q4_1`, `fast_*_q5_1`): per block `fma(dw * da, I, fma(mw, sa, y))`, tensmath's bits. They
+  were the exact product of the activations as they are. No tensor (SIMD-group matrix) kernels for them yet: prompts
+  take the `fast_many_` kernels.
+- Breaking, through tensmath 0.2.0: `Packing` has a third variant, `Q8_1`.
+
 ## 0.1.0
 
 The first release: tensmath's arithmetic on Apple silicon GPUs, through Metal. Every kernel gives the bits of
