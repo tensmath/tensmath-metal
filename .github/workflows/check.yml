@@ -1,0 +1,38 @@
+# The check for each push to main and each pull request: `make check` (formatting, the ASCII rule, clippy, the docs and the
+# tests, plainly and optimised) on x86-64 Linux, and on macOS on Apple silicon for pull requests.
+#
+# - Linux has no Metal device: the tests that run a kernel say so and pass, and what is checked is that the crate
+#   builds, lints and documents there.
+# - macOS runs the kernels' tests on the runner's Apple GPU where it has one, each kernel compared with tensmath's CPU
+#   function bit for bit. Every kernel is also compared on an Apple silicon Mac before each release.
+# - The compiler is the one rust-toolchain.toml names, installed by rustup, which the runners have.
+# (macOS runs for pull requests only, not for the push of main: the matrix below says why.)
+name: check
+on:
+  push:
+    # main alone: a release branch is checked by its pull request's run.
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS on pull requests only: the push of main that follows a release's pull request is the same commit, and
+        # a second macOS run waits in GitHub's queue.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: the toolchain of rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc --version
+      - name: make check
+        run: make check

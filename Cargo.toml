@@ -1,0 +1,59 @@
+[package]
+name = "tensmath-metal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "tensmath on Apple GPUs (Metal): model weights read in their file's format from memory the CPU and GPU share, matrix products and the operations on rows, each the bits of tensmath's CPU definition."
+license = "MIT OR Apache-2.0"
+authors = ["Nick Reynolds (goldnode)"]
+repository = "https://github.com/tensmath/tensmath-metal"
+homepage = "https://tensmath.org"
+readme = "README.md"
+# What a user of the published crate has no use for.
+exclude = [".gitea/", ".github/"]
+keywords = ["gguf", "quantization", "gpu", "metal", "llm"]
+categories = ["mathematics", "science", "algorithms"]
+
+[dependencies]
+# The definitions these kernels give the bits of, and the formats' descriptions.
+tensmath = { version = "0.1.4" }
+# The error type's derive.
+thiserror = "2"
+
+# Metal itself, on macOS alone: elsewhere the crate builds and says there is no Metal device (`Gpu::open`).
+[target.'cfg(target_os = "macos")'.dependencies]
+# Objective-C's runtime from Rust: reference counting and the strings Metal is given.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "MTLDevice",
+    "MTLBuffer",
+    "MTLResource",
+    "MTLAllocation",
+    "MTLLibrary",
+    "MTLComputePipeline",
+    "MTLCommandQueue",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLComputeCommandEncoder",
+    "MTLTypes",
+    # The command buffer's start and end times on the GPU (CFTimeInterval).
+    "objc2-core-foundation",
+    # Buffers over memory the caller already has (newBufferWithBytesNoCopy, whose optional deallocator is a block).
+    "block2",
+] }
+
+[dev-dependencies]
+# Half precision, for the KV cache of the attention prototype (tests/attention.rs).
+half = "2"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
