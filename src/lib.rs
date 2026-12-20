@@ -562,7 +562,12 @@ impl GpuPacked {
             let (v, d, s) = packed.row(t);
             values.extend(v.iter().map(|v| v.to_le_bytes()[0]));
             scales.extend_from_slice(d);
-            sums.extend(s.iter().flat_map(|s| s.to_le_bytes()));
+            // Q8_1's sums are its own floats (`PackedRows::q8_1_sums`), as pack_q8_1 writes them.
+            if packed.packing() == tensmath::packing::Packing::Q8_1 {
+                sums.extend(packed.q8_1_sums(t).iter().flat_map(|s| s.to_le_bytes()));
+            } else {
+                sums.extend(s.iter().flat_map(|s| s.to_le_bytes()));
+            }
         }
         Ok(GpuPacked {
             packing: packed.packing(),

@@ -240,7 +240,13 @@ impl Device {
         let device = MTLCreateSystemDefaultDevice().ok_or_else(|| Error::NoDevice("Metal found no device".into()))?;
         let queue = device.newCommandQueue().ok_or_else(|| Error::Metal("no command queue".into()))?;
         let kernels = compile(&device, &SOURCE.concat(), false)?;
-        let tensors = compile(&device, &format!("{}{TENSOR_SOURCE}", SOURCE.concat()), true).map_err(|e| e.to_string());
+        // The tensor operations' kernels, where the compiler takes them and the GPU makes their pipelines: a library
+        // can compile and the GPU still refuse every pipeline of it (GitHub's macOS virtual machines, macOS 26:
+        // "unsupported deferred-static-alloca-size function body"), so one pipeline is made now, and a refusal counts
+        // as no tensor kernels (the products then take the others).
+        let tensors = compile(&device, &format!("{}{TENSOR_SOURCE}", SOURCE.concat()), true)
+            .and_then(|k| k.pipeline(&device, "tensor_q4_0").map(|_| k))
+            .map_err(|e| e.to_string());
         Ok(Device { device, queue, kernels, tensors, repeat: AtomicUsize::new(1), stream: Mutex::default() })
     }
 
