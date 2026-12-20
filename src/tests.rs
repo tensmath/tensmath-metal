@@ -7,7 +7,10 @@ use tensmath::linear::{Precision, StoredRows, products};
 /// The system's Metal device, or None (said on standard error) where there is none.
 fn gpu() -> Option<Arc<Gpu>> {
     match Gpu::open() {
-        Ok(gpu) => Some(Arc::new(gpu)),
+        Ok(gpu) => {
+            note_flushing(&gpu);
+            Some(Arc::new(gpu))
+        }
         Err(Error::NoDevice(why)) => {
             eprintln!("no Metal device ({why}): the kernels are not compared");
             None
@@ -102,7 +105,35 @@ fn activations(seed: u64, count: usize) -> Vec<f32> {
 
 /// The same bits, or both NaN.
 fn same(a: f32, b: f32) -> bool {
-    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    a.to_bits() == b.to_bits()
+        || (a.is_nan() && b.is_nan())
+        || (FLUSHES.get().copied().unwrap_or(false)
+            && a == 0.0
+            && b.abs() < TINY
+            && a.is_sign_negative() == b.is_sign_negative())
+}
+
+/// Below this, on a GPU that flushes subnormals, a value tensmath computes may have passed through a subnormal (a sigmoid
+/// deep in its tail, times a large value: sigmoid_mul's -5.3e-37 was -0 on GitHub's macOS virtual machine): 2^-100.
+const TINY: f32 = 7.888_609e-31;
+
+/// Whether this GPU flushes subnormal results to zero (GitHub's macOS virtual machines do; Apple silicon's GPUs do not):
+/// there a result tensmath gives below [`TINY`] may be a zero of the same sign, and nothing else may differ.
+static FLUSHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn note_flushing(gpu: &Gpu) {
+    FLUSHES.get_or_init(|| {
+        let tiny = f32::from_bits(0x0000_1000);
+        let mut v = gpu.vec(&[tiny, -tiny]).unwrap();
+        let mut c = gpu.commands().unwrap();
+        c.scale(&v, 1.0).unwrap();
+        c.finish().unwrap();
+        let flushes = v.values()[0] == 0.0;
+        if flushes {
+            eprintln!("this GPU flushes subnormal results to zero: those compare as zeros of their sign");
+        }
+        flushes
+    });
 }
 
 /// Every format's exact products, for widths that are and are not whole groups of 32, several row ranges and
