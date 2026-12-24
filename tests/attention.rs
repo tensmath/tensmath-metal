@@ -1,7 +1,7 @@
 //! A prototype of attention for one token on the GPU, as a library built on this one would write it: its own kernel
 //! (compiled with `Gpu::compile` after the shared definitions) launched with `Commands::dispatch`. It is here to prove
 //! that seam with a real model step and to measure the step; the kernel belongs to tenslib, and moves there with the
-//! device-neutral pass (tenslib-maintainer metal-plan.md, phase 3).
+//! device-neutral pass.
 //!
 //! The CPU's attention for a token and a head (tenslib's, which these tests write out with tensmath's functions):
 //!
