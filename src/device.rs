@@ -116,7 +116,8 @@ const SOURCE: [&str; 6] = [
     include_str!("../kernels/rows.metal"),
 ];
 
-/// The kernels on Metal 4's tensor operations, compiled apart (`Device::tensors`).
+/// The kernels of many tokens, a tile at a time, compiled apart (`Device::tiles`): on Metal 4's tensor operations with
+/// `TILE_TENSORS` defined, on the SIMD-group matrices without.
 const TENSOR_SOURCE: &str = include_str!("../kernels/tensor.metal");
 
 /// A compiled library of kernels: this crate's own, or one a library built on this one compiled (`Device::compile`).
@@ -146,6 +147,8 @@ pub(crate) struct Device {
     /// The kernels on Metal 4's tensor operations (`kernels/tensor.metal`, after the others, at Metal language 4.0),
     /// or why the compiler did not take them (a system without Metal 4).
     tensors: std::result::Result<Kernels, String>,
+    /// The same on the SIMD-group matrices, compiled where `tensors` is not there; none where the GPU refuses them.
+    matrices: Option<Kernels>,
     /// How many times a batch encodes each kernel: 1, but for measurements of a kernel run back to back
     /// (`set_repeat`, the tests alone).
     repeat: AtomicUsize,
@@ -244,10 +247,28 @@ impl Device {
         // can compile and the GPU still refuse every pipeline of it (GitHub's macOS virtual machines, macOS 26:
         // "unsupported deferred-static-alloca-size function body"), so one pipeline is made now, and a refusal counts
         // as no tensor kernels (the products then take the others).
-        let tensors = compile(&device, &format!("{}{TENSOR_SOURCE}", SOURCE.concat()), true)
-            .and_then(|k| k.pipeline(&device, "tensor_q4_0").map(|_| k))
-            .map_err(|e| e.to_string());
-        Ok(Device { device, queue, kernels, tensors, repeat: AtomicUsize::new(1), stream: Mutex::default() })
+        let tensors = if std::env::var_os("TENSMATH_METAL_TENSORS").is_some_and(|v| v == "0") {
+            Err("turned off (TENSMATH_METAL_TENSORS=0)".to_string())
+        } else {
+            compile(&device, &format!("#define TILE_TENSORS\n{}{TENSOR_SOURCE}", SOURCE.concat()), true)
+                .and_then(|k| k.pipeline(&device, "tensor_q4_0").map(|_| k))
+                .map_err(|e| e.to_string())
+        };
+        // Without them, the same kernels on the SIMD-group matrices, asked for a pipeline likewise: a GPU that refuses them too
+        // still has the kernels of a few tokens for everything.
+        let matrices = match &tensors {
+            Ok(_) => None,
+            Err(_) => compile(&device, &format!("{}{TENSOR_SOURCE}", SOURCE.concat()), false)
+                .and_then(|k| k.pipeline(&device, "tensor_q2_k").map(|_| k))
+                .ok(),
+        };
+        Ok(Device { device, queue, kernels, tensors, matrices, repeat: AtomicUsize::new(1), stream: Mutex::default() })
+    }
+
+    /// The kernels of many tokens (kernels/tensor.metal): on the tensor operations where the GPU has them, else on the
+    /// SIMD-group matrices; none where it takes neither.
+    pub(crate) fn tiles(&self) -> Option<&Kernels> {
+        self.tensors.as_ref().ok().or(self.matrices.as_ref())
     }
 
     /// The kernels on the tensor operations, where the compiler took them.

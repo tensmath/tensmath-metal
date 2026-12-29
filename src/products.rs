@@ -515,8 +515,8 @@ impl Gpu {
             DTypeId::GgmlMxfp4 => Some("tensor_mxfp4"),
             _ => None,
         }
-        .filter(|_| packed.n >= crate::MMA_FROM);
-        if let (Some(kernel), Ok(lib)) = (tensor_kernel, self.device.tensors()) {
+        .filter(|_| packed.n >= self.tiles_from(w.dtype));
+        if let (Some(kernel), Some(lib)) = (tensor_kernel, self.device.tiles()) {
             let buffers = [
                 (&w.buffer.buffer, w.offset),
                 (&packed.values.buffer().inner, 0),
@@ -542,7 +542,7 @@ impl Gpu {
             return self.affine_after(y, yo, rows, packed.n, first, affine);
         }
         let packed_buffers = [(packed.values.buffer(), 0), (packed.scales.buffer(), 0), (packed.sums.buffer(), 0)];
-        if w.dtype == DTypeId::GgmlQ4K && packed.n >= crate::MMA_FROM {
+        if w.dtype == DTypeId::GgmlQ4K && packed.n >= Gpu::matrices_from() {
             let mut buffers = packed_buffers.to_vec();
             buffers.push((y, yo));
             let groups = [rows.div_ceil(64), packed.n.div_ceil(32), 1];
@@ -793,8 +793,8 @@ impl Gpu {
             DTypeId::GgmlMxfp4 => Some("tensor_mxfp4_laid"),
             _ => None,
         }
-        .filter(|_| n >= crate::MMA_FROM && rows > 0 && weights.fast_packing() == Some(packed.packing));
-        if let (Some(kernel), Ok(lib)) = (laid_kernel, self.device.tensors()) {
+        .filter(|_| n >= self.tiles_from(weights.dtype) && rows > 0 && weights.fast_packing() == Some(packed.packing));
+        if let (Some(kernel), Some(lib)) = (laid_kernel, self.device.tiles()) {
             if packed.cols != weights.cols || first_row + rows > weights.rows || rows > laid.stride {
                 return Err(Error::Shape(format!(
                     "rows {first_row}..+{rows} of {} laid out in steps of {} with packing of rows of {}",
@@ -1381,7 +1381,7 @@ impl Gpu {
             _ => None,
         }
         .filter(|_| packed.n >= crate::MMA_FROM);
-        if let (Some(kernel), Ok(lib)) = (tensor_kernel, self.device.tensors()) {
+        if let (Some(kernel), Some(lib)) = (tensor_kernel, self.device.tiles()) {
             let most = runs.iter().map(|r| r.2).max().unwrap_or(0);
             let scale_buffer = scales.map_or(&packed.values.buffer().inner, |s| &s.buffer.inner);
             let buffers = [

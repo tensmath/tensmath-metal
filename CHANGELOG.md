@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1
+
+- Fast products of several tokens on the Macs without Metal 4's tensor operations (M1 to M4) are made on the SIMD-group matrices for every
+  format that has a tensor kernel, by the same kernels compiled the other way (kernels/tensor.metal); only Q4_K was. The same values, and much
+  faster: a pass of 64 tokens of gemma-4-E2B Q8_0 took 2,200 ms and takes 128 (on an M6 with its tensors turned off; not measured on an older Mac).
+  `TENSMATH_METAL_TENSORS=0` turns the tensors off, to compare.
+- Fast products of 2 to 15 tokens are made as those of 16 and more were: up to 13 times as fast with the tensors (a pass of 15 tokens of
+  gemma-4-E2B Q8_0 on an M6: 522 ms, now 40). A few tokens at a time is how guessed tokens are checked, and how a short message is read.
+
 ## 0.2.0
 
 - Q4_1 and Q5_1 in the fast mode, as tensmath 0.2.0 defines them: their

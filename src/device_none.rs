@@ -57,6 +57,10 @@ impl Device {
         unreachable!("no device is made")
     }
 
+    pub(crate) fn tiles(&self) -> Option<&Kernels> {
+        unreachable!("no device is made")
+    }
+
     pub(crate) fn tensors(&self) -> std::result::Result<&Kernels, &str> {
         unreachable!("no device is made")
     }

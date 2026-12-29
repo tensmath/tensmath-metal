@@ -220,8 +220,10 @@ const FAST_ONE_ROWS: usize = 1;
 /// Rows a SIMD group of `fast_rows_<format>` takes, a lane a row (FAST_ROW_LANES there): one token of the 32-value
 /// formats.
 const FAST_ROW_LANES: usize = 32;
-/// Tokens from which a fast product of Q4_K is made on the SIMD-group matrices (`fast_mma_q4_k`).
+/// Tokens from which a fast product of Q4_K is made on the SIMD-group matrices (`fast_mma_q4_k`), and a mixture's on the
+/// tensors.
 const MMA_FROM: usize = 16;
+
 /// Weight rows a SIMD group of `fast_two_<format>` takes (FAST_TWO_ROWS there).
 const FAST_TWO_ROWS: usize = 4;
 /// Weight rows a SIMD group of `fast_many_<format>` takes (FAST_MANY_ROWS there).
@@ -326,6 +328,34 @@ impl Gpu {
     /// The reason, as a message.
     pub fn tensor_kernels(&self) -> std::result::Result<(), String> {
         self.device.tensors().map(|_| ()).map_err(str::to_string)
+    }
+
+    /// Tokens from which a fast product of weights in `dtype` is made a tile at a time (kernels/tensor.metal).
+    ///
+    /// DECISION: from two tokens on (Q4_K on the tensors from three). A tile takes 32 tokens, and a few cost nearly what 32 do,
+    /// but the kernels of a few tokens cost nearly a token's time for each. A pass of 2, 8, 15 and 32 tokens on an M6, in ms:
+    ///
+    /// ```text
+    ///                                            one    few tokens' kernels      tiles
+    ///   gemma-4-E2B Q8_0, tensors                 28     73  278  522   -     37   38   40   41
+    ///   the same, SIMD-group matrices                    73  278  522 1102    71   72   75   76
+    ///   Llama-3.1-8B Q4_K_M, tensors              36     62  218  419   -     67   68   70   73
+    /// ```
+    ///
+    /// Q4_K without tensors has a kernel of its own (`fast_mm_q4_k`), a little faster than the tiles (32 tokens of the 8B: 173
+    /// and 188 ms), from [`Gpu::matrices_from`] tokens on.
+    fn tiles_from(&self, dtype: DTypeId) -> usize {
+        match (dtype, self.device.tensors()) {
+            (DTypeId::GgmlQ4K, Ok(_)) => 3,
+            (DTypeId::GgmlQ4K, Err(_)) => usize::MAX,
+            _ => 2,
+        }
+    }
+
+    /// Tokens from which `fast_mm_q4_k` makes a fast product of Q4_K, where the tiles do not: a tile of it costs about what
+    /// `fast_many_q4_k` takes for five or six tokens.
+    const fn matrices_from() -> usize {
+        6
     }
 
     /// The device's name, as Metal gives it ("Apple M6").
