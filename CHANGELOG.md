@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Q2_0's fast products are integer products, as tensmath 0.2.1 defines them (its bits): one token, a few, a prompt's on the matrix units,
+  and a mixture's experts. They were the exact product with rounded activations. One token reads its weights at 89 GB/s on an M6.
+
 ## 0.2.1
 
 - Fast products of several tokens on the Macs without Metal 4's tensor operations (M1 to M4) are made on the SIMD-group matrices for every

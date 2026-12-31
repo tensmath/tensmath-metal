@@ -1517,8 +1517,16 @@ fn the_products_in_tensmath_cudas_shape_are_tensmaths() {
     }
     // The legacy formats' many-token fast products at widths that are not whole steps of eight blocks (the matrix
     // units' last step holds fewer), with a partial tile of rows and of tokens.
-    for dtype in [DTypeId::GgmlQ8_0, DTypeId::GgmlQ4_0, DTypeId::GgmlQ5_0, DTypeId::GgmlIq4Nl, DTypeId::GgmlMxfp4] {
-        for cols in [96, 160, 288] {
+    for dtype in [
+        DTypeId::GgmlQ8_0,
+        DTypeId::GgmlQ4_0,
+        DTypeId::GgmlQ5_0,
+        DTypeId::GgmlIq4Nl,
+        DTypeId::GgmlMxfp4,
+        DTypeId::GgmlQ2_0,
+    ] {
+        // Q2_0's blocks hold 64 values.
+        for cols in if dtype == DTypeId::GgmlQ2_0 { [64, 192, 320] } else { [96, 160, 288] } {
             let (w, bytes, row_bytes) = matrix(&gpu, dtype, 70, cols, 6);
             let stored = StoredRows::new(dtype, &bytes, row_bytes, cols);
             let x = row_values(cols as u64 + 1, 20 * cols, false);
@@ -2121,6 +2129,7 @@ fn measure_one_token_formats() {
         DTypeId::GgmlIq4Xs,
         DTypeId::GgmlIq4Nl,
         DTypeId::GgmlMxfp4,
+        DTypeId::GgmlQ2_0,
     ] {
         let (w, _, row_bytes) = matrix(&gpu, dtype, rows, cols, 3);
         let packed = gpu.pack(&xb, 0, 1, cols, w.fast_packing().unwrap()).unwrap();

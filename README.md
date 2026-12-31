@@ -28,7 +28,7 @@ All of this is tested against tensmath, bit for bit:
   IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS), TQ1_0, TQ2_0, Q1_0, Q2_0, MXFP4 and NVFP4.
 - **Fast products** with all of those that are quantised.
 - **Prompts on the matrix units** of Apple's newer chips (Metal 4's tensor operations). They multiply whole numbers there, so nothing is lost. Q4_1,
-  Q5_1, Q1_0, Q2_0 and NVFP4 don't use them yet, so prompts are slower with those.
+  Q5_1, Q1_0 and NVFP4 don't use them yet, so prompts are slower with those.
 - **MoE models' experts,** for one token or a whole prompt.
 - **The steps in between:** norms, adding, the activations and rotary positions.
 - **Weights straight from the file,** mapped into memory, with no copy.

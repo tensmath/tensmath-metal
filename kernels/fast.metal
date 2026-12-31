@@ -441,7 +441,12 @@ kernel void pack_q8_1(device const float* x [[buffer(0)]], device char* qs [[buf
 // The 32-value formats' blocks by KIND: their bytes, where their 16 code bytes start, their fifth bits (Q5_0, Q5_1), and
 // code j as the integer the product multiplies.
 #define LEGACY_BLOCK_BYTES(KIND) \
-    ((KIND) == 0 ? 34 : (KIND) == 1 ? 18 : (KIND) == 2 ? 22 : (KIND) == 3 ? 18 : (KIND) == 4 ? 17 : (KIND) == 5 ? 20 : 24)
+    ((KIND) == 0 ? 34 : (KIND) == 1 ? 18 : (KIND) == 2 ? 22 : (KIND) == 3 ? 18 : (KIND) == 4 ? 17 : (KIND) == 5 ? 20 : (KIND) == 6 ? 24 : 18)
+// Where packed block blk's 32 weights are: block blk, or for KIND 7 (Q2_0: blocks of 64 in 18 bytes, `f16 d; u8 qs[16]`, value j's code
+// bits 2 (j % 4) of qs[j / 4], w = the code - 1) half blk % 2 of block blk / 2, whose scale both halves have.
+#define LEGACY_BLOCK_AT(KIND, blk) ((KIND) == 7 ? 18 * ((blk) / 2) : LEGACY_BLOCK_BYTES(KIND) * (blk))
+// Whether the format has minimums (Q4_1, Q5_1).
+#define LEGACY_MIN(KIND) ((KIND) == 5 || (KIND) == 6)
 #define LEGACY_CODES_AT(KIND) ((KIND) == 2 ? 6 : (KIND) == 4 ? 1 : (KIND) == 5 ? 4 : (KIND) == 6 ? 8 : 2)
 #define LEGACY_QH(KIND, b) \
     ((KIND) == 2 ? (le16(b + 2) | (le16(b + 4) << 16)) : (KIND) == 6 ? (le16(b + 4) | (le16(b + 6) << 16)) : 0u)
@@ -484,7 +489,7 @@ static inline void fast_legacy(device const uchar* w, device const char* a, devi
                     x0[t] = *(device const char4*)(ab);
                     x1[t] = *(device const char4*)(ab + 4);
                     dab[t] = da[tb];
-                    if (KIND >= 5) sab[t] = ((device const float*)sums)[tb];
+                    if (LEGACY_MIN(KIND)) sab[t] = ((device const float*)sums)[tb];
                 }
             }
             for (uint r = 0; r < R; r++) {
@@ -493,10 +498,9 @@ static inline void fast_legacy(device const uchar* w, device const char* a, devi
                 float dw = 0.0f, mw = 0.0f;
                 for (uint t = 0; t < T; t++) part[t] = 0;
                 if (mine) {
-                    const uint block_bytes = LEGACY_BLOCK_BYTES(KIND);
-                    device const uchar* b = w + ulong(s.first + r0 + r) * s.row_bytes + block_bytes * blk;
+                    device const uchar* b = w + ulong(s.first + r0 + r) * s.row_bytes + LEGACY_BLOCK_AT(KIND, blk);
                     dw = KIND == 4 ? e8m0_half(b[0]) : half_to_float(le16(b));
-                    if (KIND >= 5) mw = half_to_float(le16(b + 2));
+                    if (LEGACY_MIN(KIND)) mw = half_to_float(le16(b + 2));
                     int q[8];
                     if (KIND == 0) {
                         for (uint e = 0; e < 4; e++) {
@@ -504,6 +508,9 @@ static inline void fast_legacy(device const uchar* w, device const char* a, devi
                             q[2 * e] = int(as_type<char>(uchar(pair & 255u)));
                             q[2 * e + 1] = int(as_type<char>(uchar(pair >> 8)));
                         }
+                    } else if (KIND == 7) {
+                        uint codes = le16(b + 2 + 8 * (blk & 1u) + 2 * c);
+                        for (uint e = 0; e < 8; e++) q[e] = int((codes >> (2 * e)) & 3u) - 1;
                     } else {
                         // The nibbles of elements 8 c ..: qs[8 (c & 1) ..], high nibbles from element 16 on.
                         uint shift = c >= 2 ? 4 : 0;
@@ -536,7 +543,7 @@ static inline void fast_legacy(device const uchar* w, device const char* a, devi
                         if (blk0 + qd >= blocks) break;
                         float sq = simd_shuffle(scale, ushort(4 * qd));
                         int iq = simd_shuffle(p, ushort(4 * qd));
-                        if (KIND >= 5) {
+                        if (LEGACY_MIN(KIND)) {
                             float mq = simd_shuffle(mw, ushort(4 * qd)), saq = simd_shuffle(sab[t], ushort(4 * qd));
                             sum = fma(mq, saq, sum);
                         }
@@ -561,7 +568,6 @@ template <uint R, uint T, uint KIND>
 static inline void fast_legacy_rows(device const uchar* w, device const char* a, device const float* da,
                                     device const short* sums, device float* y, device const float* bias, FastShape s,
                                     Out o, uint r0, uint lane) {
-    const uint block_bytes = LEGACY_BLOCK_BYTES(KIND);
     uint r = r0 + lane;
     if (r >= s.rows) return;
     uint blocks = s.cols / 32;
@@ -570,7 +576,7 @@ static inline void fast_legacy_rows(device const uchar* w, device const char* a,
         float acc = 0.0f;
         device const char* at = a + ulong(t) * s.cols;
         for (uint blk = 0; blk < blocks; blk++) {
-            device const uchar* b = row + block_bytes * blk;
+            device const uchar* b = row + LEGACY_BLOCK_AT(KIND, blk);
             uint qh = LEGACY_QH(KIND, b);
             device const char4* x4 = (device const char4*)(at + 32 * blk);
             int dot = 0;
@@ -581,6 +587,15 @@ static inline void fast_legacy_rows(device const uchar* w, device const char* a,
                     uint lo = le16(b + 2 + 4 * k), hi = le16(b + 4 + 4 * k);
                     dot += int(as_type<char>(uchar(lo & 255u))) * int(x[0]) + int(as_type<char>(uchar(lo >> 8))) * int(x[1]) +
                            int(as_type<char>(uchar(hi & 255u))) * int(x[2]) + int(as_type<char>(uchar(hi >> 8))) * int(x[3]);
+                }
+            } else if (KIND == 7) {
+                // Eight code bytes, two at a time: eight values.
+                for (uint k = 0; k < 4; k++) {
+                    uint codes = le16(b + 2 + 8 * (blk & 1u) + 2 * k);
+                    char4 lo = x4[2 * k], hi = x4[2 * k + 1];
+                    for (uint e = 0; e < 4; e++) {
+                        dot += (int((codes >> (2 * e)) & 3u) - 1) * int(lo[e]) + (int((codes >> (8 + 2 * e)) & 3u) - 1) * int(hi[e]);
+                    }
                 }
             } else {
                 // 16 code bytes (from byte 2, 6 for Q5_0, 1 for MXFP4, whose blocks are odd: bytes); value j < 16 the
@@ -604,7 +619,7 @@ static inline void fast_legacy_rows(device const uchar* w, device const char* a,
             }
             float dw = KIND == 4 ? e8m0_half(b[0]) : half_to_float(KIND == 4 ? 0u : le16(b));
             // Q4_1, Q5_1: the minimum's term first, mw * sa (sa the packed block's sum, a float in `sums`).
-            if (KIND >= 5) acc = fma(half_to_float(le16(b + 2)), ((device const float*)sums)[ulong(t) * blocks + blk], acc);
+            if (LEGACY_MIN(KIND)) acc = fma(half_to_float(le16(b + 2)), ((device const float*)sums)[ulong(t) * blocks + blk], acc);
             acc = fma(dw * da[ulong(t) * blocks + blk], float(dot), acc);
         }
         y[ulong(r) * o.row_step + ulong(t) * o.token_step] = fast_finish(acc, r, bias, s);
@@ -616,6 +631,7 @@ static inline void fast_legacy_rows(device const uchar* w, device const char* a,
 #define FAST_Q5_0(R, T) fast_legacy<R, T, 2>
 #define FAST_Q4_1(R, T) fast_legacy<R, T, 5>
 #define FAST_Q5_1(R, T) fast_legacy<R, T, 6>
+#define FAST_Q2_0(R, T) fast_legacy<R, T, 7>
 FAST_KERNEL(fast_one_q8_0, FAST_Q8_0, FAST_ONE_ROWS, 1)
 FAST_KERNEL(fast_two_q8_0, FAST_Q8_0, FAST_TWO_ROWS, 2)
 FAST_KERNEL(fast_many_q8_0, FAST_Q8_0, FAST_MANY_ROWS, FAST_MANY_TOKENS)
@@ -631,6 +647,9 @@ FAST_KERNEL(fast_many_q4_1, FAST_Q4_1, FAST_MANY_ROWS, FAST_MANY_TOKENS)
 FAST_KERNEL(fast_one_q5_1, FAST_Q5_1, FAST_ONE_ROWS, 1)
 FAST_KERNEL(fast_two_q5_1, FAST_Q5_1, FAST_TWO_ROWS, 2)
 FAST_KERNEL(fast_many_q5_1, FAST_Q5_1, FAST_MANY_ROWS, FAST_MANY_TOKENS)
+FAST_KERNEL(fast_one_q2_0, FAST_Q2_0, FAST_ONE_ROWS, 1)
+FAST_KERNEL(fast_two_q2_0, FAST_Q2_0, FAST_TWO_ROWS, 2)
+FAST_KERNEL(fast_many_q2_0, FAST_Q2_0, FAST_MANY_ROWS, FAST_MANY_TOKENS)
 #define FAST_IQ4_NL(R, T) fast_legacy<R, T, 3>
 #define FAST_MXFP4(R, T) fast_legacy<R, T, 4>
 FAST_KERNEL(fast_one_iq4_nl, FAST_IQ4_NL, FAST_ONE_ROWS, 1)
@@ -686,6 +705,7 @@ static inline void fast_nvfp4_rows(device const uchar* w, device const char* a, 
 #define ROWS_Q5_0(R, T) fast_legacy_rows<R, T, 2>
 #define ROWS_Q4_1(R, T) fast_legacy_rows<R, T, 5>
 #define ROWS_Q5_1(R, T) fast_legacy_rows<R, T, 6>
+#define ROWS_Q2_0(R, T) fast_legacy_rows<R, T, 7>
 #define ROWS_IQ4_NL(R, T) fast_legacy_rows<R, T, 3>
 #define ROWS_MXFP4(R, T) fast_legacy_rows<R, T, 4>
 FAST_KERNEL(fast_rows_q8_0, ROWS_Q8_0, FAST_ROW_LANES, 1)
@@ -693,6 +713,7 @@ FAST_KERNEL(fast_rows_q4_0, ROWS_Q4_0, FAST_ROW_LANES, 1)
 FAST_KERNEL(fast_rows_q5_0, ROWS_Q5_0, FAST_ROW_LANES, 1)
 FAST_KERNEL(fast_rows_q4_1, ROWS_Q4_1, FAST_ROW_LANES, 1)
 FAST_KERNEL(fast_rows_q5_1, ROWS_Q5_1, FAST_ROW_LANES, 1)
+FAST_KERNEL(fast_rows_q2_0, ROWS_Q2_0, FAST_ROW_LANES, 1)
 FAST_KERNEL(fast_rows_iq4_nl, ROWS_IQ4_NL, FAST_ROW_LANES, 1)
 FAST_KERNEL(fast_rows_mxfp4, ROWS_MXFP4, FAST_ROW_LANES, 1)
 FAST_KERNEL(fast_one_nvfp4, FAST_NVFP4, FAST_ROW_LANES, 1)
@@ -704,6 +725,7 @@ FAST_MOE_KERNELS_WITH(q4_0, FAST_Q4_0, ROWS_Q4_0, FAST_ROW_LANES)
 FAST_MOE_KERNELS_WITH(q5_0, FAST_Q5_0, ROWS_Q5_0, FAST_ROW_LANES)
 FAST_MOE_KERNELS_WITH(q4_1, FAST_Q4_1, ROWS_Q4_1, FAST_ROW_LANES)
 FAST_MOE_KERNELS_WITH(q5_1, FAST_Q5_1, ROWS_Q5_1, FAST_ROW_LANES)
+FAST_MOE_KERNELS_WITH(q2_0, FAST_Q2_0, ROWS_Q2_0, FAST_ROW_LANES)
 FAST_MOE_KERNELS_WITH(iq4_nl, FAST_IQ4_NL, ROWS_IQ4_NL, FAST_ROW_LANES)
 FAST_MOE_KERNELS_WITH(mxfp4, FAST_MXFP4, ROWS_MXFP4, FAST_ROW_LANES)
 

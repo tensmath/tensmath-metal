@@ -573,11 +573,12 @@ kernel void tensor_q2_k(device const uchar* w [[buffer(0)]], device const int8_t
 TENSOR_MOE(q2_k, 24, Q2_K_MEMORY, ta, rsc, rm, rd, rdmin, tsum, tda)
 TENSOR_LAID(q2_k, Q2_K_MEMORY, ta, rsc, rm, rd, rdmin, tsum, tda)
 
-// The fast product of the legacy formats (KIND 0 Q8_0, 1 Q4_0, 2 Q5_0, 3 IQ4_NL, 4 MXFP4) with Q8_0-packed rows, many tokens: per block of
+// The fast product of the legacy formats (KIND 0 Q8_0, 1 Q4_0, 2 Q5_0, 3 IQ4_NL, 4 MXFP4, 7 Q2_0) with Q8_0-packed rows, many tokens: per block of
 // 32, I = sum w*a (w = q, q - 8, q - 16) and y = fma(dw * da, I, y), the blocks in order (tensmath's packed.rs). Eight
 // blocks are staged at a time (their codes as int8 and the rows' scales), then one `matmul2d` of 32 a block, exact into
 // int32, and each element's step. Q4_0's element j is the low nibble of qs[j] below 16 and the high one of qs[j - 16]
-// from 16; Q5_0 adds bit j of qh as the fifth bit.
+// from 16; Q5_0 adds bit j of qh as the fifth bit. Q2_0's blocks hold 64 values: block b of 32 is half b % 2 of its block b / 2, with that
+// block's scale, and w = the 2-bit code - 1.
 template <uint KIND>
 static inline void tensor_legacy(device const uchar* w, device const int8_t* a, device const float* da,
                                  device float* y, device const float* bias, FastShape s, Out o, uint2 tg, TileThread th,
@@ -604,11 +605,17 @@ static inline void tensor_legacy(device const uchar* w, device const int8_t* a, 
             uint row = p / 8, blk = p % 8;
             uint grow = r0 + row;
             bool live = grow < s.rows && blk < here;
-            device const uchar* bp = w + ulong(s.first + min(grow, s.rows - 1)) * s.row_bytes + BB * (b0 + min(blk, here - 1));
+            uint at = b0 + min(blk, here - 1);
+            device const uchar* bp = w + ulong(s.first + min(grow, s.rows - 1)) * s.row_bytes + (KIND == 7 ? 18 * (at / 2) : BB * at);
             threadgroup int8_t* dst = ta + row * 256 + 32 * blk;
             rdw[row * 8 + blk] = !live ? 0.0f : KIND == 4 ? e8m0_half(bp[0]) : half_to_float(le16(bp));
             if (KIND == 0) {
                 for (uint j = 0; j < 32; j++) dst[j] = live ? int8_t(bp[2 + j]) : int8_t(0);
+            } else if (KIND == 7) {
+                for (uint k = 0; k < 8; k++) {
+                    uint codes = bp[2 + 8 * (at & 1u) + k];
+                    for (uint e = 0; e < 4; e++) dst[4 * k + e] = int8_t(live ? int((codes >> (2 * e)) & 3u) - 1 : 0);
+                }
             } else {
                 uint qh = KIND == 2 ? le16(bp + 2) | (le16(bp + 4) << 16) : 0u;
                 device const uchar* qs = bp + (KIND == 2 ? 6 : KIND == 4 ? 1 : 2);
@@ -682,6 +689,7 @@ TENSOR_LEGACY(tensor_q4_0, 1)
 TENSOR_LEGACY(tensor_q5_0, 2)
 TENSOR_LEGACY(tensor_iq4_nl, 3)
 TENSOR_LEGACY(tensor_mxfp4, 4)
+TENSOR_LEGACY(tensor_q2_0, 7)
 
 // A mixture's experts of the 32-value formats in one launch (fast_moe_<format>'s arguments), as TENSOR_MOE.
 #define TENSOR_MOE_LEGACY(FORMAT, KIND)                                                                            \
@@ -709,3 +717,4 @@ TENSOR_MOE_LEGACY(q4_0, 1)
 TENSOR_MOE_LEGACY(q5_0, 2)
 TENSOR_MOE_LEGACY(iq4_nl, 3)
 TENSOR_MOE_LEGACY(mxfp4, 4)
+TENSOR_MOE_LEGACY(q2_0, 7)

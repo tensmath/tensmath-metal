@@ -187,6 +187,7 @@ fn fast_plan(gpu: &Gpu, w: &GpuWeights, rows: usize, n: usize) -> Result<(&'stat
         DTypeId::GgmlTq1_0 => ("fast_one_tq1_0", "fast_two_tq1_0", "fast_many_tq1_0"),
         DTypeId::GgmlTq2_0 => ("fast_one_tq2_0", "fast_two_tq2_0", "fast_many_tq2_0"),
         DTypeId::GgmlNvfp4 => ("fast_one_nvfp4", "fast_two_nvfp4", "fast_many_nvfp4"),
+        DTypeId::GgmlQ2_0 => ("fast_one_q2_0", "fast_two_q2_0", "fast_many_q2_0"),
         other => return Err(Error::format(other)),
     };
     let (kernel, rows_per_simd) = match n {
@@ -203,6 +204,7 @@ fn fast_plan(gpu: &Gpu, w: &GpuWeights, rows: usize, n: usize) -> Result<(&'stat
         DTypeId::GgmlQ5_1 => Some("fast_rows_q5_1"),
         DTypeId::GgmlIq4Nl => Some("fast_rows_iq4_nl"),
         DTypeId::GgmlMxfp4 => Some("fast_rows_mxfp4"),
+        DTypeId::GgmlQ2_0 => Some("fast_rows_q2_0"),
         _ => None,
     };
     let (kernel, rows_per_simd) = match (n, rows_kernel) {
@@ -219,7 +221,8 @@ fn fast_plan(gpu: &Gpu, w: &GpuWeights, rows: usize, n: usize) -> Result<(&'stat
 fn has_fast_kernels(dtype: DTypeId) -> bool {
     matches!(
         dtype,
-        DTypeId::GgmlQ4K
+        DTypeId::GgmlQ2_0
+            | DTypeId::GgmlQ4K
             | DTypeId::GgmlQ5K
             | DTypeId::GgmlQ6K
             | DTypeId::GgmlQ8_0
@@ -513,6 +516,7 @@ impl Gpu {
             DTypeId::GgmlQ5_0 => Some("tensor_q5_0"),
             DTypeId::GgmlIq4Nl => Some("tensor_iq4_nl"),
             DTypeId::GgmlMxfp4 => Some("tensor_mxfp4"),
+            DTypeId::GgmlQ2_0 => Some("tensor_q2_0"),
             _ => None,
         }
         .filter(|_| packed.n >= self.tiles_from(w.dtype));
@@ -791,6 +795,7 @@ impl Gpu {
             DTypeId::GgmlQ5_0 => Some("tensor_q5_0_laid"),
             DTypeId::GgmlIq4Nl => Some("tensor_iq4_nl_laid"),
             DTypeId::GgmlMxfp4 => Some("tensor_mxfp4_laid"),
+            DTypeId::GgmlQ2_0 => Some("tensor_q2_0_laid"),
             _ => None,
         }
         .filter(|_| n >= self.tiles_from(weights.dtype) && rows > 0 && weights.fast_packing() == Some(packed.packing));
@@ -1034,7 +1039,7 @@ fn moe_kernels(dtype: DTypeId) -> Option<MoeKernels> {
         DTypeId::GgmlTq1_0 => ("one_moe_tq1_0", "products_moe_tq1_0", Some(("fast_one_moe_tq1_0", "fast_moe_tq1_0"))),
         DTypeId::GgmlTq2_0 => ("one_moe_tq2_0", "products_moe_tq2_0", Some(("fast_one_moe_tq2_0", "fast_moe_tq2_0"))),
         DTypeId::GgmlNvfp4 => ("one_moe_nvfp4", "products_moe_nvfp4", Some(("fast_one_moe_nvfp4", "fast_moe_nvfp4"))),
-        DTypeId::GgmlQ2_0 => ("one_moe_q2_0", "products_moe_q2_0", None),
+        DTypeId::GgmlQ2_0 => ("one_moe_q2_0", "products_moe_q2_0", Some(("fast_one_moe_q2_0", "fast_moe_q2_0"))),
         DTypeId::GgmlQ1_0 => ("one_moe_q1_0", "products_moe_q1_0", None),
         _ => return None,
     })
@@ -1278,6 +1283,7 @@ impl Gpu {
             | DTypeId::GgmlQ5_0
             | DTypeId::GgmlIq4Nl
             | DTypeId::GgmlMxfp4
+            | DTypeId::GgmlQ2_0
             | DTypeId::GgmlNvfp4 => crate::FAST_ROW_LANES,
             _ => crate::FAST_ONE_ROWS,
         };
@@ -1378,6 +1384,7 @@ impl Gpu {
             DTypeId::GgmlQ5_0 => Some("tensor_moe_q5_0"),
             DTypeId::GgmlIq4Nl => Some("tensor_moe_iq4_nl"),
             DTypeId::GgmlMxfp4 => Some("tensor_moe_mxfp4"),
+            DTypeId::GgmlQ2_0 => Some("tensor_moe_q2_0"),
             _ => None,
         }
         .filter(|_| packed.n >= crate::MMA_FROM);
